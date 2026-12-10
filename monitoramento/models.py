@@ -1,5 +1,6 @@
 
 import math
+import secrets
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -136,6 +137,49 @@ class Dispositivo(models.Model):
         choices=SITUACAO_CHOICES,
         default='ativo'
     )
+
+    distancia_vazia_cm = models.FloatField(
+        'Distância do sensor ao fundo (cm)',
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+        help_text='Medida com a cisterna vazia. Corresponde a nível 0%.',
+    )
+
+    distancia_cheia_cm = models.FloatField(
+        'Distância do sensor ao nível máximo (cm)',
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(20)],
+        help_text='Medida com a cisterna cheia. Corresponde a nível 100%. '
+                  'Mínimo de 20 cm (zona cega do sensor).',
+    )
+
+    fator_tds = models.FloatField(
+        'Fator de calibração do TDS',
+        default=1.0,
+        validators=[MinValueValidator(0)],
+        help_text='Valor real / valor calculado, com uma solução de referência.',
+    )
+
+    token = models.CharField(
+        'Token de acesso',
+        max_length=64,
+        blank=True,
+        help_text='Gerado automaticamente. Apague e salve para gerar outro.',
+    )
+
+    def save(self, *args, **kwargs):
+        if not self.token:
+            self.token = secrets.token_urlsafe(24)
+        super().save(*args, **kwargs)
+
+    def calibrado(self):
+        return (
+            self.distancia_vazia_cm is not None
+            and self.distancia_cheia_cm is not None
+            and self.distancia_vazia_cm > self.distancia_cheia_cm
+        )
 
     def __str__(self):
         return self.identificacao
