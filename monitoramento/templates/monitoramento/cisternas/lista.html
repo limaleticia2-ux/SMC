@@ -841,7 +841,7 @@
 
                                 <button
                                     type="button"
-                                    class="action action-delete btn-excluir-cisterna"
+                                    class="action action-delete btn-excluir-cisterna ajax-delete"
                                     data-url="{% url 'ajax_excluir_cisterna' cisterna.id %}"
                                 >
                                     Excluir
@@ -933,6 +933,7 @@
     });
 </script>
 
+<script src="{% static 'monitoramento/js/crud_ajax.js' %}"></script>
 <script src="{% static 'monitoramento/js/cisternas.js' %}"></script>
 </body>
 </html>
