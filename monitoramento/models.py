@@ -23,26 +23,27 @@ class Municipio(models.Model):
 class Localidade(models.Model):
     nome = models.CharField(max_length=150)
 
-    municipio = models.CharField(
-        max_length=150,
-        blank=True,
-        null=True
+    municipio = models.ForeignKey(
+        Municipio,
+        on_delete=models.PROTECT,
+        related_name='localidades',
+        null=True,
+        blank=True
     )
 
     endereco = models.CharField(
         max_length=255,
-        blank=True
+        blank=True,
+        null=True
     )
 
     descricao = models.TextField(
-        blank=True
+        blank=True,
+        null=True
     )
 
     def __str__(self):
-        if self.municipio:
-            return f"{self.nome} - {self.municipio}"
         return self.nome
-
 
 class Cisterna(models.Model):
     SITUACAO_CHOICES = [
@@ -54,13 +55,13 @@ class Cisterna(models.Model):
 
     participante = models.ForeignKey(
         Participante,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="cisternas"
     )
 
     municipio = models.ForeignKey(
         Municipio,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="cisternas",
         null=True,
         blank=True
@@ -68,7 +69,7 @@ class Cisterna(models.Model):
 
     localidade = models.ForeignKey(
         Localidade,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="cisternas"
     )
 
@@ -145,7 +146,7 @@ class Dispositivo(models.Model):
 class LeituraTelemetria(models.Model):
     cisterna = models.ForeignKey(
         Cisterna,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="leituras"
     )
 
@@ -339,7 +340,7 @@ class Alerta(models.Model):
 
     cisterna = models.ForeignKey(
         Cisterna,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="alertas"
     )
 

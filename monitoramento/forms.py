@@ -151,29 +151,31 @@ class MunicipioForm(forms.ModelForm):
 
 
 class LocalidadeForm(forms.ModelForm):
-    municipio = forms.ModelChoiceField(
-        label='Município',
-        queryset=Municipio.objects.all().order_by('nome'),
-        empty_label='Selecione um município',
-        widget=forms.Select(),
-    )
-
     class Meta:
         model = Localidade
         fields = [
             'nome',
+            'municipio',
             'endereco',
             'descricao',
         ]
+
         labels = {
             'nome': 'Nome da localidade',
+            'municipio': 'Município',
             'endereco': 'Endereço',
             'descricao': 'Descrição',
         }
+
         widgets = {
             'nome': forms.TextInput(
                 attrs={
                     'placeholder': 'Ex.: Comunidade Centro',
+                }
+            ),
+            'municipio': forms.Select(
+                attrs={
+                    'class': 'form-control',
                 }
             ),
             'endereco': forms.TextInput(
@@ -192,36 +194,9 @@ class LocalidadeForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        if self.instance and self.instance.pk:
-            municipio_salvo = self.instance.municipio or ''
-
-            if ' - ' in municipio_salvo:
-                nome, estado = municipio_salvo.rsplit(' - ', 1)
-
-                municipio = Municipio.objects.filter(
-                    nome=nome,
-                    estado=estado,
-                ).first()
-            else:
-                municipio = Municipio.objects.filter(
-                    nome=municipio_salvo,
-                ).first()
-
-            if municipio:
-                self.fields['municipio'].initial = municipio
-
-    def save(self, commit=True):
-        localidade = super().save(commit=False)
-
-        municipio = self.cleaned_data['municipio']
-        localidade.municipio = str(municipio)
-
-        if commit:
-            localidade.save()
-            self.save_m2m()
-
-        return localidade
-
+        self.fields['municipio'].queryset = Municipio.objects.all().order_by('nome')
+        self.fields['municipio'].empty_label = 'Selecione um município'
+        self.fields['municipio'].required = False
 
 class ParticipanteForm(forms.ModelForm):
     class Meta:

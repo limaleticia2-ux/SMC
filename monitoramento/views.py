@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import Group, User
+from django.db.models.deletion import ProtectedError
 from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -483,20 +484,6 @@ def lista_alertas(request):
 
 
 
-@somente_perfis('Administrador do sistema', 'Operador-técnico')
-def resolver_alerta(request, id):
-    if request.method != 'POST':
-        return redirect('lista_alertas')
-
-    alerta = get_object_or_404(Alerta, id=id)
-
-    if not alerta.resolvido:
-        alerta.resolvido = True
-        alerta.resolvido_em = timezone.now()
-        alerta.save(update_fields=['resolvido', 'resolvido_em'])
-
-    return redirect('lista_alertas')
-
 
 @somente_perfis('Administrador do sistema')
 def lista_municipios(request):
@@ -582,12 +569,19 @@ def excluir_municipio(request, id):
 
 @somente_perfis('Administrador do sistema')
 def lista_localidades(request):
-    localidades = Localidade.objects.all().order_by('nome')
+    localidades = Localidade.objects.select_related(
+        'municipio'
+    ).order_by('nome')
+
+    form = LocalidadeForm()
 
     return render(
         request,
         'monitoramento/localidades/lista.html',
-        {'localidades': localidades}
+        {
+            'localidades': localidades,
+            'form': form,
+        }
     )
 
 
@@ -891,8 +885,7 @@ def apresentacao(request):
     )
 
 
-@login_required
-@somente_perfis('Administrador do sistema',  'Operador-técnico')
+@somente_perfis('Administrador do sistema', 'Operador-técnico')
 def resolver_alerta(request, id):
     if request.method != 'POST':
         return redirect('lista_alertas')
@@ -975,6 +968,18 @@ def relatorios(request):
     )
 
 
+def ajax_login_required(view_func):
+    @wraps(view_func)
+    def wrapper(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return JsonResponse(
+                {'mensagem': 'Sua sessão expirou. Entre novamente para continuar.', 'autenticado': False},
+                status=401,
+            )
+        return view_func(request, *args, **kwargs)
+    return wrapper
+
+
 def usuario_admin_ajax(request):
     return (
         request.user.is_authenticated
@@ -987,8 +992,12 @@ def usuario_admin_ajax(request):
     )
 
 
-@login_required
+@ajax_login_required
 def ajax_lista_cisternas(request):
+    if not usuario_admin_ajax(request):
+        return JsonResponse({'mensagem': 'Você não tem permissão para acessar cisternas.'}, status=403)
+    if request.method != 'GET':
+        return JsonResponse({'mensagem': 'Método não permitido.'}, status=405)
     cisternas = Cisterna.objects.select_related(
         'participante',
         'localidade',
@@ -1014,7 +1023,7 @@ def ajax_lista_cisternas(request):
     return JsonResponse({'cisternas': dados})
 
 
-@login_required
+@ajax_login_required
 def ajax_criar_cisterna(request):
     if not usuario_admin_ajax(request):
         return JsonResponse(
@@ -1047,7 +1056,7 @@ def ajax_criar_cisterna(request):
     }, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_editar_cisterna(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse(
@@ -1099,7 +1108,7 @@ def ajax_editar_cisterna(request, id):
     }, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_excluir_cisterna(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse(
@@ -1116,14 +1125,23 @@ def ajax_excluir_cisterna(request, id):
     cisterna = get_object_or_404(Cisterna, id=id)
     identificacao = cisterna.identificacao
 
-    cisterna.delete()
+    try:
+        cisterna.delete()
+    except ProtectedError:
+        return JsonResponse({
+            'sucesso': False,
+            'mensagem': 'Não é possível excluir esta cisterna porque existem leituras ou outros registros vinculados.'
+        }, status=400)
 
     return JsonResponse({
+        'sucesso': True,
         'mensagem': f'Cisterna {identificacao} excluída com sucesso!'
     })
 
-@login_required
+@ajax_login_required
 def ajax_lista_municipios(request):
+    if request.method != 'GET':
+        return JsonResponse({'mensagem': 'Método não permitido.'}, status=405)
     if not usuario_admin_ajax(request):
         return JsonResponse(
             {'mensagem': 'Você não tem permissão para acessar municípios.'},
@@ -1144,7 +1162,7 @@ def ajax_lista_municipios(request):
     return JsonResponse({'municipios': dados})
 
 
-@login_required
+@ajax_login_required
 def ajax_criar_municipio(request):
     if not usuario_admin_ajax(request):
         return JsonResponse(
@@ -1180,7 +1198,7 @@ def ajax_criar_municipio(request):
     }, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_editar_municipio(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse(
@@ -1225,7 +1243,7 @@ def ajax_editar_municipio(request, id):
     }, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_excluir_municipio(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse(
@@ -1255,68 +1273,150 @@ def ajax_excluir_municipio(request, id):
         'mensagem': f'Município {nome} excluído com sucesso!'
     })
 
-@login_required
+
+def dados_localidade(item):
+    return {
+        'id': item.id,
+        'nome': item.nome,
+        'municipio_id': item.municipio_id,
+        'municipio_nome': str(item.municipio) if item.municipio else '',
+        'endereco': item.endereco,
+        'descricao': item.descricao,
+    }
+
+
+@ajax_login_required
 def ajax_lista_localidades(request):
     if not usuario_admin_ajax(request):
-        return JsonResponse({'mensagem': 'Sem permissão.'}, status=403)
-    localidades = Localidade.objects.order_by('nome')
-    return JsonResponse({'localidades': [
-        {'id': item.id, 'nome': item.nome, 'municipio': item.municipio,
-         'endereco': item.endereco, 'descricao': item.descricao}
-        for item in localidades
-    ]})
+        return JsonResponse(
+            {'mensagem': 'Sem permissão.'},
+            status=403
+        )
+
+    if request.method != 'GET':
+        return JsonResponse(
+            {'mensagem': 'Método não permitido.'},
+            status=405
+        )
+
+    localidades = Localidade.objects.select_related(
+        'municipio'
+    ).order_by('nome')
+
+    return JsonResponse({
+        'localidades': [
+            dados_localidade(item)
+            for item in localidades
+        ]
+    })
 
 
-@login_required
+@ajax_login_required
 def ajax_criar_localidade(request):
     if not usuario_admin_ajax(request):
-        return JsonResponse({'mensagem': 'Você não tem permissão para cadastrar localidades.'}, status=403)
+        return JsonResponse(
+            {'mensagem': 'Você não tem permissão para cadastrar localidades.'},
+            status=403
+        )
+
     if request.method != 'POST':
-        return JsonResponse({'mensagem': 'Método não permitido.'}, status=405)
+        return JsonResponse(
+            {'mensagem': 'Método não permitido.'},
+            status=405
+        )
+
     form = LocalidadeForm(request.POST)
+
     if form.is_valid():
         item = form.save()
-        return JsonResponse({'sucesso': True, 'mensagem': 'Localidade cadastrada com sucesso!',
-            'localidade': {'id': item.id, 'nome': item.nome, 'municipio': item.municipio,
-                           'endereco': item.endereco, 'descricao': item.descricao}}, status=201)
-    return JsonResponse({'mensagem': 'Verifique os campos do formulário.', 'erros': form.errors.get_json_data()}, status=400)
+
+        return JsonResponse({
+            'sucesso': True,
+            'mensagem': 'Localidade cadastrada com sucesso!',
+            'localidade': dados_localidade(item),
+        }, status=201)
+
+    return JsonResponse({
+        'mensagem': 'Verifique os campos do formulário.',
+        'erros': form.errors.get_json_data(),
+    }, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_editar_localidade(request, id):
     if not usuario_admin_ajax(request):
-        return JsonResponse({'mensagem': 'Você não tem permissão para editar localidades.'}, status=403)
-    item = get_object_or_404(Localidade, pk=id)
+        return JsonResponse(
+            {'mensagem': 'Você não tem permissão para editar localidades.'},
+            status=403
+        )
+
+    item = get_object_or_404(
+        Localidade.objects.select_related('municipio'),
+        pk=id
+    )
+
     if request.method == 'GET':
-        return JsonResponse({'id': item.id, 'nome': item.nome, 'municipio': item.municipio,
-                             'endereco': item.endereco, 'descricao': item.descricao})
+        return JsonResponse(dados_localidade(item))
+
     if request.method != 'POST':
-        return JsonResponse({'mensagem': 'Método não permitido.'}, status=405)
+        return JsonResponse(
+            {'mensagem': 'Método não permitido.'},
+            status=405
+        )
+
     form = LocalidadeForm(request.POST, instance=item)
+
     if form.is_valid():
         item = form.save()
-        return JsonResponse({'sucesso': True, 'mensagem': 'Localidade atualizada com sucesso!',
-            'localidade': {'id': item.id, 'nome': item.nome, 'municipio': item.municipio,
-                           'endereco': item.endereco, 'descricao': item.descricao}})
-    return JsonResponse({'mensagem': 'Verifique os campos do formulário.', 'erros': form.errors.get_json_data()}, status=400)
+
+        return JsonResponse({
+            'sucesso': True,
+            'mensagem': 'Localidade atualizada com sucesso!',
+            'localidade': dados_localidade(item),
+        })
+
+    return JsonResponse({
+        'mensagem': 'Verifique os campos do formulário.',
+        'erros': form.errors.get_json_data(),
+    }, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_excluir_localidade(request, id):
     if not usuario_admin_ajax(request):
-        return JsonResponse({'mensagem': 'Você não tem permissão para excluir localidades.'}, status=403)
+        return JsonResponse(
+            {'mensagem': 'Você não tem permissão para excluir localidades.'},
+            status=403
+        )
+
     if request.method != 'POST':
-        return JsonResponse({'mensagem': 'Método não permitido.'}, status=405)
+        return JsonResponse(
+            {'mensagem': 'Método não permitido.'},
+            status=405
+        )
+
     item = get_object_or_404(Localidade, pk=id)
+
     if item.cisternas.exists():
-        return JsonResponse({'mensagem': 'Não é possível excluir esta localidade porque existem cisternas vinculadas.'}, status=400)
+        return JsonResponse({
+            'mensagem': (
+                'Não é possível excluir esta localidade '
+                'porque existem cisternas vinculadas.'
+            )
+        }, status=400)
+
     nome = item.nome
     item.delete()
-    return JsonResponse({'sucesso': True, 'mensagem': f'Localidade {nome} excluída com sucesso!'})
 
+    return JsonResponse({
+        'sucesso': True,
+        'mensagem': f'Localidade {nome} excluída com sucesso!'
+    })
 
-@login_required
+@ajax_login_required
 def ajax_lista_dispositivos(request):
+    if request.method != 'GET':
+        return JsonResponse({'mensagem': 'Método não permitido.'}, status=405)
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Sem permissão.'}, status=403)
     items = Dispositivo.objects.select_related('cisterna').order_by('identificacao')
@@ -1328,7 +1428,7 @@ def ajax_lista_dispositivos(request):
     ]})
 
 
-@login_required
+@ajax_login_required
 def ajax_criar_dispositivo(request):
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Você não tem permissão para cadastrar dispositivos.'}, status=403)
@@ -1342,7 +1442,7 @@ def ajax_criar_dispositivo(request):
     return JsonResponse({'mensagem': 'Verifique os campos do formulário.', 'erros': form.errors.get_json_data()}, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_editar_dispositivo(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Você não tem permissão para editar dispositivos.'}, status=403)
@@ -1361,7 +1461,7 @@ def ajax_editar_dispositivo(request, id):
     return JsonResponse({'mensagem': 'Verifique os campos do formulário.', 'erros': form.errors.get_json_data()}, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_excluir_dispositivo(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Você não tem permissão para excluir dispositivos.'}, status=403)
@@ -1398,14 +1498,16 @@ def editar_participante(request, id):
     return render(request, 'monitoramento/participantes/form.html', {'form': form, 'titulo': 'Editar participante', 'participante': participante})
 
 
-@login_required
+@ajax_login_required
 def ajax_lista_participantes(request):
+    if request.method != 'GET':
+        return JsonResponse({'mensagem': 'Método não permitido.'}, status=405)
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Sem permissão.'}, status=403)
     return JsonResponse({'participantes': [{'id': item.id, 'nome': item.nome} for item in Participante.objects.order_by('nome')]})
 
 
-@login_required
+@ajax_login_required
 def ajax_criar_participante(request):
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Você não tem permissão para cadastrar participantes.'}, status=403)
@@ -1418,7 +1520,7 @@ def ajax_criar_participante(request):
     return JsonResponse({'mensagem': 'Verifique os campos do formulário.', 'erros': form.errors.get_json_data()}, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_editar_participante(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Você não tem permissão para editar participantes.'}, status=403)
@@ -1434,7 +1536,7 @@ def ajax_editar_participante(request, id):
     return JsonResponse({'mensagem': 'Verifique os campos do formulário.', 'erros': form.errors.get_json_data()}, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_excluir_participante(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Você não tem permissão para excluir participantes.'}, status=403)
@@ -1448,7 +1550,7 @@ def ajax_excluir_participante(request, id):
     return JsonResponse({'sucesso': True, 'mensagem': f'Participante {nome} excluído com sucesso!'})
 
 
-@login_required
+@ajax_login_required
 def ajax_resolver_alerta(request, id):
     if not (request.user.is_superuser or request.user.groups.filter(name__in=['Administrador do sistema', 'Operador-técnico']).exists()):
         return JsonResponse({'mensagem': 'Você não tem permissão para resolver alertas.'}, status=403)
@@ -1462,7 +1564,7 @@ def ajax_resolver_alerta(request, id):
     return JsonResponse({'sucesso': True, 'mensagem': 'Alerta marcado como resolvido!'})
 
 
-@login_required
+@ajax_login_required
 def ajax_criar_usuario(request):
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Você não tem permissão para cadastrar usuários.'}, status=403)
@@ -1481,7 +1583,7 @@ def ajax_criar_usuario(request):
     return JsonResponse({'mensagem': 'Verifique os campos do formulário.', 'erros': form.errors.get_json_data()}, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_editar_usuario(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Você não tem permissão para editar usuários.'}, status=403)
@@ -1511,7 +1613,7 @@ def ajax_editar_usuario(request, id):
     return JsonResponse({'mensagem': 'Verifique os campos do formulário.', 'erros': form.errors.get_json_data()}, status=400)
 
 
-@login_required
+@ajax_login_required
 def ajax_excluir_usuario(request, id):
     if not usuario_admin_ajax(request):
         return JsonResponse({'mensagem': 'Você não tem permissão para excluir usuários.'}, status=403)
