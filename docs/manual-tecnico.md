@@ -165,13 +165,45 @@ O sistema utiliza o mecanismo de autenticação do Django para controlar o acess
 
 As funcionalidades disponíveis podem variar de acordo com o perfil e as permissões atribuídas. O projeto também utiliza grupos de usuários para organizar permissões de acesso.
 
+
 ## 9. Monitoramento e comunicação
 
-O modelo `LeituraTelemetria` recebe e armazena informações relacionadas ao nível da água e a outros dados dos sensores.
+O sistema recebe as leituras dos dispositivos por meio de uma API, responsável por registrar os dados enviados pelos sensores.
 
-As leituras passam por validações antes de serem armazenadas. O nível deve estar entre 0% e 100%, e os demais campos possuem faixas de valores permitidas.
+### 9.1 Endpoint para recebimento de leituras
 
-A comunicação dos dispositivos com a aplicação utiliza uma estrutura de recebimento de leituras, com validação por token. As rotas e suas respectivas funções estão organizadas nos arquivos de URLs e nas views da aplicação.
+- **Rota:** `/api/leituras/`
+- **Método HTTP:** POST
+- **Autenticação:** token enviado no cabeçalho `X-Device-Token`.
+
+A requisição deve conter os seguintes campos obrigatórios:
+
+- `identificacao`: identificação do dispositivo cadastrado.
+- `nivel`: nível de água da cisterna, em porcentagem, entre 0 e 100.
+
+Também podem ser enviados os seguintes campos opcionais:
+
+- `temperatura_agua`;
+- `temperatura_ar`;
+- `umidade_ar`;
+- `qualidade_agua_ppm`;
+- `tensao_bateria`;
+- `tensao_placa_solar`.
+
+Os dados são validados antes do registro. O dispositivo precisa estar cadastrado e ativo para que a leitura seja aceita.
+
+### 9.2 Respostas da API
+
+| Código HTTP | Significado |
+|---|---|
+| 201 | Leitura recebida e registrada com sucesso. |
+| 400 | Dados ausentes ou inválidos. |
+| 403 | Token de autenticação inválido ou não informado. |
+| 404 | Dispositivo não encontrado ou inativo. |
+| 405 | Método HTTP não permitido. |
+
+Após o registro, o sistema atualiza a situação da cisterna e verifica a necessidade de gerar alertas.
+
 
 ## 10. Testes e manutenção
 
